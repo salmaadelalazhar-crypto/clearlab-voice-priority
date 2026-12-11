@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from typing import Iterable
 import xml.etree.ElementTree as ET
 
 
@@ -24,8 +23,10 @@ class DocumentReadError(Exception):
 
 
 def resource_path(relative: str | Path) -> Path:
-    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-    return root / relative
+    bundle_root = getattr(sys, "_MEIPASS", None)
+    if bundle_root:
+        return Path(bundle_root) / "medical_analysis_reader" / relative
+    return Path(__file__).resolve().parent / relative
 
 
 def _configure_tesseract() -> None:
