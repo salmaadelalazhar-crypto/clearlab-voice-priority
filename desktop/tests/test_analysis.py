@@ -39,6 +39,12 @@ Note: Sample received in good condition.
         self.assertEqual(analysis.results[0].status, "critical")
         self.assertEqual(analysis.results[1].name, "Glucose")
 
+    def test_unit_suffix_l_does_not_override_reference_range(self):
+        analysis = analyze_report("Potassium: 6.8 mmol/L (3.5 - 5.1)", "en")
+
+        self.assertEqual(analysis.results[0].status, "high")
+        self.assertEqual(analysis.results[0].priority, 1)
+
     def test_arabic_locale_labels_are_used_for_spoken_context(self):
         analysis = analyze_report("العمر: 38 سنة\nالجنس: أنثى\nالسكر: 90 mmol/L", "ar")
 

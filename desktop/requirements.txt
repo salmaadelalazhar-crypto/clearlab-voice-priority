@@ -12,3 +12,4 @@ beautifulsoup4>=4.12
 striprtf>=0.0.26
 odfpy>=1.4
 piper-tts>=1.9,<2
+lameenc>=1.9,<2

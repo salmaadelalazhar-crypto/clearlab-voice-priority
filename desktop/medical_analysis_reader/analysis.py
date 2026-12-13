@@ -136,16 +136,22 @@ def _context_for_line(line: str) -> tuple[str, str] | None:
 
 
 def _status_for_line(line: str, value: str, tail: str) -> tuple[str, int, str]:
-    flag = FLAG_RE.search(line)
-    flag_text = flag.group(0).strip().lower() if flag else ""
-    if flag_text in {"critical", "panic", "حرج", "خطير"}:
+    flags = []
+    for match in FLAG_RE.finditer(line):
+        flag_text = match.group(0).strip().lower()
+        if flag_text in {"h", "l"} and match.start() > 0 and line[match.start() - 1] == "/":
+            continue
+        flags.append(flag_text)
+
+    if any(flag in {"critical", "panic", "حرج", "خطير"} for flag in flags):
         return "critical", 0, "critical"
-    if flag_text in {"high", "h", "hh", "مرتفع", "عالي"}:
-        return "high", 1, "abnormal"
-    if flag_text in {"low", "l", "ll", "منخفض"}:
-        return "low", 1, "abnormal"
-    if flag_text in {"abnormal", "غير طبيعي"}:
-        return "abnormal", 1, "abnormal"
+    for flag_text in flags:
+        if flag_text in {"high", "h", "hh", "مرتفع", "عالي"}:
+            return "high", 1, "abnormal"
+        if flag_text in {"low", "l", "ll", "منخفض"}:
+            return "low", 1, "abnormal"
+        if flag_text in {"abnormal", "غير طبيعي"}:
+            return "abnormal", 1, "abnormal"
 
     range_match = RANGE_RE.search(tail)
     if range_match:

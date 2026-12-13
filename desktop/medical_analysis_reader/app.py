@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
+import sys
 import tempfile
 
-from PySide6.QtCore import QThread, QUrl, Signal, Qt
+from PySide6.QtCore import QThread, QTimer, QUrl, Signal, Qt
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -38,7 +40,8 @@ TEXT = {
         "voice": "Voice",
         "play": "Play / pause",
         "stop": "Stop",
-        "save_audio": "Save audio (WAV)…",
+        "save_audio": "Save audio (MP3)…",
+        "save_audio_wav": "Save audio (WAV)…",
         "export": "Download key data (Excel)…",
         "patient": "Patient context",
         "results": "Key results",
@@ -59,7 +62,8 @@ TEXT = {
         "no_facts": "No patient details extracted.",
         "no_results": "No structured lab results were extracted.",
         "file_filter": "Supported reports",
-        "audio_filter": "WAV audio",
+        "audio_filter": "MP3 audio",
+        "audio_filter_wav": "WAV audio",
         "excel_filter": "Excel workbook",
         "error_title": "Could not open report",
         "unsupported": "This file type is not supported.",
@@ -84,7 +88,8 @@ TEXT = {
         "voice": "الصوت",
         "play": "تشغيل / إيقاف مؤقت",
         "stop": "إيقاف",
-        "save_audio": "حفظ الصوت (WAV)…",
+        "save_audio": "حفظ الصوت (MP3)…",
+        "save_audio_wav": "حفظ الصوت (WAV)…",
         "export": "تنزيل أهم البيانات (Excel)…",
         "patient": "بيانات المريض",
         "results": "النتائج المهمة",
@@ -105,7 +110,8 @@ TEXT = {
         "no_facts": "لم تُستخرج بيانات للمريض.",
         "no_results": "لم تُستخرج نتائج مخبرية منظمة.",
         "file_filter": "التقارير المدعومة",
-        "audio_filter": "ملف صوت WAV",
+        "audio_filter": "ملف صوت MP3",
+        "audio_filter_wav": "ملف صوت WAV",
         "excel_filter": "ملف Excel",
         "error_title": "تعذرت قراءة التقرير",
         "unsupported": "صيغة هذا الملف غير مدعومة.",
@@ -173,10 +179,10 @@ class ReportWorker(QThread):
             self.failed.emit("VOICE_UNAVAILABLE")
             return
         try:
-            create_audio(
+            audio_path = create_audio(
                 make_spoken_report(analysis), self.voice_path, self.output_path
             )
-            self.audio_ready.emit(self.output_path)
+            self.audio_ready.emit(str(audio_path))
         except SpeechError as error:
             self.failed.emit(str(error))
         except Exception:
@@ -336,7 +342,7 @@ class MainWindow(QMainWindow):
         self.open_button.setEnabled(False)
         self.status_label.setText(self.text["reading"])
 
-        output_path = Path(self.temp_dir.name) / "report-audio.wav"
+        output_path = Path(self.temp_dir.name) / "report-audio"
         self.worker = ReportWorker(path, self.language, self._selected_voice(), str(output_path))
         self.worker.analysis_ready.connect(self._show_analysis)
         self.worker.audio_ready.connect(self._audio_ready)
@@ -394,6 +400,8 @@ class MainWindow(QMainWindow):
 
     def _audio_ready(self, path: str) -> None:
         self.audio_path = Path(path)
+        format_key = "save_audio" if self.audio_path.suffix.lower() == ".mp3" else "save_audio_wav"
+        self.save_audio_button.setText(self.text[format_key])
         self.player.setSource(QUrl.fromLocalFile(path))
         self.play_button.setEnabled(True)
         self.stop_button.setEnabled(True)
@@ -433,15 +441,23 @@ class MainWindow(QMainWindow):
     def _save_audio(self) -> None:
         if not self.audio_path or not self.audio_path.is_file():
             return
+        suffix = self.audio_path.suffix.lower()
+        is_mp3 = suffix == ".mp3"
+        filter_key = "audio_filter" if is_mp3 else "audio_filter_wav"
+        format_label = "MP3" if is_mp3 else "WAV"
         path, _ = QFileDialog.getSaveFileName(
-            self, self.text["save_title"], "medical-report.wav", f"{self.text['audio_filter']} (*.wav)"
+            self,
+            self.text["save_title"],
+            f"medical-report{suffix}",
+            f"{self.text[filter_key]} (*{suffix})",
         )
         if not path:
             return
-        if not path.lower().endswith(".wav"):
-            path += ".wav"
+        destination = Path(path)
+        if destination.suffix.lower() != suffix:
+            destination = destination.with_suffix(suffix) if destination.suffix else Path(f"{path}{suffix}")
         try:
-            Path(path).write_bytes(self.audio_path.read_bytes())
+            shutil.copyfile(self.audio_path, destination)
             self.status_label.setText(self.text["saved"])
         except OSError:
             QMessageBox.warning(self, self.text["error_title"], self.text["save_failed"])
@@ -479,4 +495,6 @@ def run_app() -> int:
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft if language == "ar" else Qt.LayoutDirection.LeftToRight)
     window = MainWindow(language)
     window.show()
+    if "--smoke-test" in sys.argv:
+        QTimer.singleShot(30_000, app.quit)
     return app.exec()

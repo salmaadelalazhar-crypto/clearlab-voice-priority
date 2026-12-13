@@ -1,0 +1,92 @@
+name: Build Medical Analysis Reader for Windows
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-windows.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install desktop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r desktop/requirements.txt pyinstaller
+
+      - name: Check Python syntax
+        run: python -m compileall -q desktop/medical_analysis_reader desktop/tests
+
+      - name: Download speech voices
+        shell: pwsh
+        run: |
+          $voices = "desktop/medical_analysis_reader/assets/voices"
+          New-Item -ItemType Directory -Force -Path $voices | Out-Null
+          python -m piper_tts.download_voices --download-dir $voices en_US-lessac-medium ar_JO-kareem-medium
+
+      - name: Bundle bilingual OCR files
+        shell: pwsh
+        run: |
+          choco install tesseract --yes --no-progress
+          $source = Join-Path $env:ProgramFiles "Tesseract-OCR"
+          if (-not (Test-Path (Join-Path $source "tesseract.exe"))) {
+            $source = Split-Path (Get-Command tesseract.exe -ErrorAction Stop).Source
+          }
+          $destination = "desktop/medical_analysis_reader/assets/tesseract"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Copy-Item -Path (Join-Path $source "*") -Destination $destination -Recurse -Force
+          $trainedData = Join-Path $destination "tessdata"
+          Get-ChildItem -Path $trainedData -Filter "*.traineddata" -File |
+            Where-Object { $_.Name -notin @("eng.traineddata", "ara.traineddata") } |
+            Remove-Item -Force
+
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+            --name MedicalAnalysisReader `
+            --paths desktop `
+            --collect-all piper_tts `
+            --collect-all onnxruntime `
+            --add-data "desktop/medical_analysis_reader/assets;medical_analysis_reader/assets" `
+            desktop/medical_analysis_reader/__main__.py
+
+      - name: Run 30-second packaged-app smoke test
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $watch = [System.Diagnostics.Stopwatch]::StartNew()
+          $process = Start-Process -FilePath "dist/MedicalAnalysisReader.exe" -ArgumentList "--smoke-test" -PassThru
+          if (-not $process.WaitForExit(90000)) {
+            Stop-Process -Id $process.Id -Force
+            throw "The packaged app did not finish its 30-second smoke test within 90 seconds."
+          }
+          $watch.Stop()
+          if ($process.ExitCode -ne 0) { throw "The packaged app exited with code $($process.ExitCode)." }
+          if ($watch.Elapsed.TotalSeconds -lt 28) { throw "The packaged app exited before completing its smoke test." }
+
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Medical-Analysis-Reader-Windows
+          path: dist/MedicalAnalysisReader.exe
+          if-no-files-found: error
+          retention-days: 14
