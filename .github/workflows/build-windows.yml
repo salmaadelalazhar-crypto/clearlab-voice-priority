@@ -61,7 +61,7 @@ jobs:
       - name: Build Windows executable
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed `
+          python -m PyInstaller --noconfirm --clean --onedir --windowed `
             --name MedicalAnalysisReader `
             --paths desktop `
             --collect-all piper_tts `
@@ -74,7 +74,7 @@ jobs:
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
           $watch = [System.Diagnostics.Stopwatch]::StartNew()
-          $process = Start-Process -FilePath "dist/MedicalAnalysisReader.exe" -ArgumentList "--smoke-test" -PassThru
+          $process = Start-Process -FilePath "dist/MedicalAnalysisReader/MedicalAnalysisReader.exe" -ArgumentList "--smoke-test" -PassThru
           if (-not $process.WaitForExit(90000)) {
             Stop-Process -Id $process.Id -Force
             throw "The packaged app did not finish its 30-second smoke test within 90 seconds."
@@ -83,10 +83,14 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "The packaged app exited with code $($process.ExitCode)." }
           if ($watch.Elapsed.TotalSeconds -lt 28) { throw "The packaged app exited before completing its smoke test." }
 
-      - name: Upload Windows executable
+      - name: Zip Windows application folder
+        shell: pwsh
+        run: Compress-Archive -Path "dist/MedicalAnalysisReader" -DestinationPath "dist/Medical-Analysis-Reader-Windows.zip" -Force
+
+      - name: Upload Windows application ZIP
         uses: actions/upload-artifact@v4
         with:
           name: Medical-Analysis-Reader-Windows
-          path: dist/MedicalAnalysisReader.exe
+          path: dist/Medical-Analysis-Reader-Windows.zip
           if-no-files-found: error
           retention-days: 14

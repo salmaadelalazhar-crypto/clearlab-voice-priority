@@ -32,3 +32,4 @@ use the editor.
 ## Desktop deliverable
 
 - Keep the PySide6 desktop app in a self-contained `desktop/` package with its own dependency and GitHub Actions build files, so desktop-only dependencies stay isolated from the web preview.
+- Build Windows distributions with PyInstaller `--onedir` and zip the complete output folder, because Qt, speech models and OCR files form a large bundle that benefits from stable neighboring assets.

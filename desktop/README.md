@@ -16,6 +16,6 @@ python -m medical_analysis_reader
 
 ## Windows build
 
-Run the **Build Medical Analysis Reader for Windows** GitHub Actions workflow. It checks Python syntax, downloads the Arabic and English speech voices plus OCR files, builds a single Windows executable, and runs that packaged app for a 30-second smoke check. The executable is uploaded as a workflow artifact.
+Run the **Build Medical Analysis Reader for Windows** GitHub Actions workflow. It checks Python syntax, downloads the Arabic and English speech voices plus OCR files, builds the app as a complete folder, and runs its executable for a 30-second smoke check. The complete folder is compressed as `Medical-Analysis-Reader-Windows.zip` and uploaded as a workflow artifact; extract it before launching `MedicalAnalysisReader.exe`.
 
 The app exports MP3 audio. If the MP3 encoder is unavailable when running from source, it falls back to WAV.
