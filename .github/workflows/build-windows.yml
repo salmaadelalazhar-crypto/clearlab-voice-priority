@@ -1,0 +1,117 @@
+name: Build Medical Analysis Reader (Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Verify code syntax
+        run: |
+          python -m compileall -q medical_analysis_reader tests
+
+      - name: Download Piper voices
+        shell: pwsh
+        run: |
+          $voicesDir = "medical_analysis_reader/assets/voices"
+          New-Item -ItemType Directory -Force -Path $voicesDir | Out-Null
+          $files = @(
+            @{
+              Url = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx"
+              Out = Join-Path $voicesDir "en_US-lessac-medium.onnx"
+            },
+            @{
+              Url = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json"
+              Out = Join-Path $voicesDir "en_US-lessac-medium.onnx.json"
+            },
+            @{
+              Url = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx"
+              Out = Join-Path $voicesDir "ar_JO-kareem-medium.onnx"
+            },
+            @{
+              Url = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ar/ar_JO/kareem/medium/ar_JO-kareem-medium.onnx.json"
+              Out = Join-Path $voicesDir "ar_JO-kareem-medium.onnx.json"
+            }
+          )
+          foreach ($file in $files) {
+            Invoke-WebRequest -Uri $file.Url -OutFile $file.Out
+          }
+
+      - name: Set up bundled Tesseract OCR
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          $source = "C:\Program Files\Tesseract-OCR"
+          if (-not (Test-Path (Join-Path $source "tesseract.exe"))) {
+            $source = Split-Path (Get-Command tesseract.exe -ErrorAction Stop).Source
+          }
+          $destination = "medical_analysis_reader/assets/tesseract"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Copy-Item -Path (Join-Path $source "*") -Destination $destination -Recurse -Force
+          $trainedData = Join-Path $destination "tessdata"
+          Get-ChildItem -Path $trainedData -Filter "*.traineddata" -File |
+            Where-Object { $_.Name -notin @("eng.traineddata", "ara.traineddata") } |
+            Remove-Item -Force
+
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed `
+            --name MedicalAnalysisReader `
+            --paths . `
+            --collect-all piper_tts `
+            --collect-all onnxruntime `
+            --add-data "medical_analysis_reader/assets;medical_analysis_reader/assets" `
+            medical_analysis_reader/__main__.py
+
+      - name: Run 30-second packaged-app smoke test
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          Write-Host "Starting application smoke test (monitoring stability for 30 seconds)..."
+          $process = Start-Process -FilePath "dist/MedicalAnalysisReader/MedicalAnalysisReader.exe" -PassThru
+          
+          $secondsElapsed = 0
+          while ($secondsElapsed -lt 30) {
+            Start-Sleep -Seconds 1
+            $secondsElapsed++
+            if ($process.HasExited) {
+              $exitCode = $process.ExitCode
+              throw "Smoke test failed: The application terminated unexpectedly after $secondsElapsed seconds with exit code $exitCode. Missing dependencies or runtime crash detected."
+            }
+          }
+          
+          Write-Host "Success: The application ran stably for 30 seconds without any fatal errors or crashes."
+          Stop-Process -Id $process.Id -Force
+
+      - name: Zip Windows application folder
+        shell: pwsh
+        run: Compress-Archive -Path "dist/MedicalAnalysisReader" -DestinationPath "dist/Medical-Analysis-Reader-Windows.zip" -Force
+
+      - name: Upload Windows application ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Medical-Analysis-Reader-Windows
+          path: dist/Medical-Analysis-Reader-Windows.zip
+          if-no-files-found: error
+          retention-days: 14
