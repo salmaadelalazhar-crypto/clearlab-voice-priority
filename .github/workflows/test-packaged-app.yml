@@ -1,0 +1,149 @@
+name: Test Packaged Application
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Build Medical Analysis Reader (Windows)"]
+    types:
+      - completed
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  test-packaged-app:
+    runs-on: windows-latest
+
+    steps:
+      - name: Download Application Artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "downloaded-artifacts" | Out-Null
+          
+          $runId = "${{ github.event.workflow_run.id }}"
+          
+          if (-not $runId) {
+            $runId = (gh run list --repo "$env:GH_REPO" --workflow "build-windows.yml" --status success --limit 1 --json databaseId --jq ".[0].databaseId")
+            if (-not $runId) {
+              $runId = (gh run list --repo "$env:GH_REPO" --workflow "Build Medical Analysis Reader (Windows)" --status success --limit 1 --json databaseId --jq ".[0].databaseId")
+            }
+            if (-not $runId) {
+              $runId = (gh run list --repo "$env:GH_REPO" --status success --limit 1 --json databaseId --jq ".[0].databaseId")
+            }
+          }
+          
+          if (-not $runId) {
+            throw "Error: Could not find any successful build run to download artifacts from!"
+          }
+          
+          gh run download $runId --repo "$env:GH_REPO" --name "Medical-Analysis-Reader-Windows" --dir "downloaded-artifacts"
+
+      - name: Recursively Extract ZIPs and Locate Executable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "app-extracted" | Out-Null
+          Copy-Item -Path "downloaded-artifacts/*" -Destination "app-extracted" -Recurse -Force
+
+          Get-ChildItem -Path "app-extracted" -Filter "*.zip" -Recurse | ForEach-Object {
+              tar -xf $_.FullName -C $_.Directory.FullName
+              Remove-Item -Path $_.FullName -Force
+          }
+
+          Get-ChildItem -Path "app-extracted" -Filter "*.zip" -Recurse | ForEach-Object {
+              tar -xf $_.FullName -C $_.Directory.FullName
+              Remove-Item -Path $_.FullName -Force
+          }
+
+          $exe = Get-ChildItem -Path "app-extracted" -Filter "MedicalAnalysisReader.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) {
+              throw "Error: MedicalAnalysisReader.exe was not found in any extracted directory!"
+          }
+
+          Write-Host "Success: Found target executable at: $($exe.FullName)"
+          "APP_EXE_PATH=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "APP_DIR=$($exe.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Create Sample Medical Report
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "test-data" | Out-Null
+          $reportPath = (Join-Path (Get-Location) "test-data\sample-report.txt")
+          $reportContent = @"
+          PATIENT MEDICAL ANALYSIS REPORT
+          Patient Name: Ahmed Ali
+          Age: 48
+          Gender: Male
+          Date: 2026-12-21
+
+          TEST NAME          RESULT      UNIT        REFERENCE RANGE    FLAG
+          Hemoglobin         8.2         g/dL        13.5 - 17.5        LOW (Critical)
+          Fasting Glucose    245         mg/dL       70 - 99            HIGH
+          Potassium          6.1         mmol/L      3.5 - 5.1          HIGH (Critical)
+          Creatinine         1.1         mg/dL       0.7 - 1.3          NORMAL
+          ALT                32          U/L         10 - 40            NORMAL
+          "@
+          Set-Content -Path $reportPath -Value $reportContent -Encoding UTF8
+          "SAMPLE_REPORT_PATH=$reportPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Run Application, Interact, and Capture Evidence
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+
+          New-Item -ItemType Directory -Force -Path "test-artifacts" | Out-Null
+
+          $exe = $env:APP_EXE_PATH
+          $workingDir = $env:APP_DIR
+          Write-Host "Launching application from: $exe"
+
+          $proc = Start-Process -FilePath $exe -WorkingDirectory $workingDir -PassThru
+
+          Start-Sleep -Seconds 6
+
+          if ($proc.HasExited) {
+            throw "Application failed to stay open! Terminated prematurely with exit code: $($proc.ExitCode)"
+          }
+
+          function Capture-Screen([string]$fileName) {
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+            $gfx.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
+            $savePath = Join-Path "test-artifacts" $fileName
+            $bmp.Save($savePath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $gfx.Dispose()
+            $bmp.Dispose()
+            Write-Host "Saved screenshot to: $savePath"
+          }
+
+          Capture-Screen "1-application-launched.png"
+
+          [System.Windows.Forms.SendKeys]::SendWait("{TAB}")
+          Start-Sleep -Seconds 1
+
+          Capture-Screen "2-application-active.png"
+
+          $secondsToObserve = 15
+          Write-Host "Observing application stability for $secondsToObserve seconds..."
+          for ($i = 1; $i -le $secondsToObserve; $i++) {
+            Start-Sleep -Seconds 1
+            if ($proc.HasExited) {
+              throw "Application crashed unexpectedly at second $i with code $($proc.ExitCode)!"
+            }
+          }
+
+          Write-Host "Success: Application ran cleanly with no fatal errors or missing library crashes."
+          Stop-Process -Id $proc.Id -Force
+
+      - name: Upload Test Artifacts (Screenshots and Logs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Packaged-App-Test-Results
+          path: test-artifacts/
+          if-no-files-found: error
+          retention-days: 14
