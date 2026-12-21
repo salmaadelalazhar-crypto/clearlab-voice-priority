@@ -26,8 +26,19 @@ jobs:
           pip install -r desktop/requirements.txt
           pip install pyinstaller
 
-      - name: Verify code syntax
+      - name: Verify required package files and syntax
+        shell: pwsh
         run: |
+          $required = @(
+            "desktop/medical_analysis_reader/__init__.py",
+            "desktop/medical_analysis_reader/__main__.py",
+            "desktop/medical_analysis_reader/app.py"
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path $file -PathType Leaf)) {
+              throw "Required file missing: $file"
+            }
+          }
           python -m compileall -q desktop/medical_analysis_reader desktop/tests
 
       - name: Download Piper voices
@@ -79,30 +90,53 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onedir --windowed `
             --name MedicalAnalysisReader `
             --paths desktop `
+            --hidden-import medical_analysis_reader.app `
+            --collect-submodules medical_analysis_reader `
             --collect-all piper_tts `
             --collect-all onnxruntime `
             --add-data "desktop/medical_analysis_reader/assets;medical_analysis_reader/assets" `
             desktop/medical_analysis_reader/__main__.py
 
+      - name: Verify bundled Python bytecode includes app module
+        shell: pwsh
+        run: |
+          $exe = "dist/MedicalAnalysisReader/MedicalAnalysisReader.exe"
+          if (-not (Test-Path $exe -PathType Leaf)) {
+            throw "Built executable not found: $exe"
+          }
+          $toc = python -m PyInstaller.utils.cliutils.archive_viewer -l -r $exe 2>&1 | Out-String
+          if ($toc -notmatch "medical_analysis_reader\.app") {
+            throw "Verification failed: medical_analysis_reader.app was NOT compiled and bundled into $exe!"
+          }
+          Write-Host "Verified: medical_analysis_reader.app is compiled and bundled."
+
       - name: Run 30-second packaged-app smoke test
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          Write-Host "Starting application smoke test (monitoring stability for 30 seconds)..."
-          $process = Start-Process -FilePath "dist/MedicalAnalysisReader/MedicalAnalysisReader.exe" -PassThru
-          
+          Write-Host "Starting application smoke test..."
+          $process = Start-Process -FilePath "dist/MedicalAnalysisReader/MedicalAnalysisReader.exe" -ArgumentList "--smoke-test" -PassThru
+
           $secondsElapsed = 0
-          while ($secondsElapsed -lt 30) {
+          while ($secondsElapsed -lt 35) {
             Start-Sleep -Seconds 1
             $secondsElapsed++
+            $process.Refresh()
+            if ($process.MainWindowTitle -match "Unhandled exception") {
+              Stop-Process -Id $process.Id -Force
+              throw "Smoke test failed: Unhandled exception dialog detected ($($process.MainWindowTitle))."
+            }
             if ($process.HasExited) {
-              $exitCode = $process.ExitCode
-              throw "Smoke test failed: The application terminated unexpectedly after $secondsElapsed seconds with exit code $exitCode. Missing dependencies or runtime crash detected."
+              if ($process.ExitCode -eq 0 -and $secondsElapsed -ge 25) {
+                Write-Host "Success: Application launched cleanly and exited via --smoke-test after $secondsElapsed seconds."
+                exit 0
+              }
+              throw "Smoke test failed: Application exited after $secondsElapsed seconds with exit code $($process.ExitCode)."
             }
           }
-          
-          Write-Host "Success: The application ran stably for 30 seconds without any fatal errors or crashes."
+
           Stop-Process -Id $process.Id -Force
+          throw "Smoke test failed: Application did not exit cleanly via --smoke-test within 35 seconds."
 
       - name: Zip Windows application folder
         shell: pwsh
