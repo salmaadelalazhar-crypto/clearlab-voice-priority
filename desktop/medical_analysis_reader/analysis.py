@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import re
 
 
-NUMBER_RE = re.compile(r"[<>≤≥]?\s*[+-]?\d+(?:[.,]\d+)?")
+NUMBER_RE = re.compile(r"(?:[<>≤≥]\s*)?[+-]?\d+(?:[.,]\d+)?")
 RANGE_RE = re.compile(
     r"(?:\(?\s*)([+-]?\d+(?:[.,]\d+)?)\s*(?:-|–|—|\bto\b)\s*"
     r"([+-]?\d+(?:[.,]\d+)?)(?:\s*\)?)",
@@ -117,7 +117,7 @@ def _plain_line(line: str) -> str:
 
 
 def _normal_number(value: str) -> float | None:
-    cleaned = value.replace(",", ".").replace(" ", "")
+    cleaned = re.sub(r"^[<>≤≥]+", "", value.strip()).replace(",", ".").replace(" ", "")
     try:
         return float(cleaned)
     except ValueError:
@@ -319,8 +319,12 @@ def make_spoken_report(analysis: ReportAnalysis) -> str:
             sections.append(format_result_for_speech(result, language))
 
     if analysis.supplemental:
-        heading = "تفاصيل إضافية." if language == "ar" else "Additional report details."
-        sections.append(heading + " " + ". ".join(analysis.supplemental))
+        if analysis.results:
+            heading = "تفاصيل إضافية." if language == "ar" else "Additional report details."
+        else:
+            heading = "التقرير النصي." if language == "ar" else "Text report."
+        clean_lines = [line.rstrip(".۔ ").strip() for line in analysis.supplemental if line.strip()]
+        sections.append(heading + " " + ". ".join(clean_lines) + ("" if not clean_lines else "."))
 
     if not sections:
         raw_lines = [_plain_line(line) for line in analysis.original_text.splitlines()]
